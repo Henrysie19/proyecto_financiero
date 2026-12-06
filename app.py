@@ -14,7 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.dashboard_data import fetch_ticker_history, fetch_tickers
+from src.dashboard_data import fetch_ticker_histories, fetch_ticker_history, fetch_tickers
 from src.analysis import build_strategy_analysis
 from src.load import database_config_from_env
 
@@ -55,7 +55,34 @@ def _build_price_figure(history: pd.DataFrame, ticker: str) -> go.Figure:
     figure.update_layout(
         title=f"{ticker}: precio de cierre vs. media móvil",
         xaxis_title="Fecha",
+        xaxis_type="category",
         yaxis_title="Precio ajustado",
+        hovermode="x unified",
+        legend={"orientation": "h", "y": 1.12},
+        margin={"t": 75, "b": 25},
+    )
+    return figure
+
+
+def _build_comparison_figure(histories: dict[str, pd.DataFrame]) -> go.Figure:
+    figure = go.Figure()
+    for ticker, history in histories.items():
+        baseline = history["close"].iloc[0]
+        percentage_change = (history["close"] / baseline - 1) * 100
+        figure.add_trace(
+            go.Scatter(
+                x=history["date"],
+                y=percentage_change,
+                mode="lines",
+                name=ticker,
+            )
+        )
+    figure.add_hline(y=0, line_color="#94a3b8", line_width=1)
+    figure.update_layout(
+        title="Rendimiento acumulado por ticker",
+        xaxis_title="Fecha",
+        xaxis_type="category",
+        yaxis_title="Cambio desde el primer cierre (%)",
         hovermode="x unified",
         legend={"orientation": "h", "y": 1.12},
         margin={"t": 75, "b": 25},
@@ -91,6 +118,7 @@ def _build_zscore_figure(history: pd.DataFrame, ticker: str, threshold: float) -
     figure.update_layout(
         title=f"{ticker}: evolución del Z-Score",
         xaxis_title="Fecha",
+        xaxis_type="category",
         yaxis_title="Z-Score",
         showlegend=False,
         margin={"t": 65, "b": 25},
@@ -119,12 +147,21 @@ def main() -> None:
 
     if not tickers:
         st.warning("La base está conectada, pero aún no hay tickers guardados.")
-        st.code("py -m src.main --tickers SPY --period 6mo --window 20 --threshold 2", language="powershell")
+        st.code(
+            "python -m src.main --tickers SPY AAPL MSFT NVDA GOOGL AMZN "
+            "--period 6mo --window 20 --threshold 2",
+            language="powershell",
+        )
         return
 
     with st.sidebar:
         st.header("Panel de control")
-        ticker = st.selectbox("Ticker", tickers)
+        comparison_tickers = st.multiselect(
+            "Tickers en la vista general",
+            tickers,
+            default=tickers,
+        )
+        ticker = st.selectbox("Ticker para análisis detallado", tickers)
         threshold = st.slider(
             "Umbral del Z-Score",
             min_value=0.5,
@@ -135,7 +172,60 @@ def main() -> None:
         )
 
     try:
-        history = fetch_ticker_history(config, ticker)
+        histories = fetch_ticker_histories(config, comparison_tickers)
+    except (ValueError, psycopg2.Error) as exc:
+        st.error(f"No pude cargar los históricos de la vista general. Detalle: {exc}")
+        return
+
+    st.subheader("Vista general del mercado")
+    st.caption(
+        "La gráfica compara el cambio porcentual desde la primera fecha disponible "
+        "de cada ticker; la tabla muestra su dato y señal más recientes."
+    )
+    if not comparison_tickers:
+        st.info("Selecciona uno o más tickers en el panel para compararlos.")
+    elif not histories:
+        st.warning("No hay históricos disponibles para los tickers seleccionados.")
+    else:
+        overview_rows = []
+        for selected_ticker in comparison_tickers:
+            selected_history = histories.get(selected_ticker)
+            if selected_history is None or selected_history.empty:
+                continue
+            latest = selected_history.iloc[-1]
+            z_score = latest["z_score"]
+            z_score = float(z_score) if pd.notna(z_score) else None
+            signal_label, _ = _get_signal_label(z_score, threshold)
+            overview_rows.append(
+                {
+                    "Ticker": selected_ticker,
+                    "Fecha": latest["date"],
+                    "Cierre ajustado": float(latest["close"]),
+                    "Z-Score": z_score,
+                    "Estado": signal_label,
+                }
+            )
+
+        if overview_rows:
+            overview = pd.DataFrame(overview_rows)
+            st.plotly_chart(_build_comparison_figure(histories), width="stretch")
+            st.dataframe(
+                overview,
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "Fecha": st.column_config.DateColumn(format="YYYY-MM-DD"),
+                    "Cierre ajustado": st.column_config.NumberColumn(format="%.2f"),
+                    "Z-Score": st.column_config.NumberColumn(format="%.2f"),
+                },
+            )
+        else:
+            st.warning("No hay históricos disponibles para los tickers seleccionados.")
+
+    try:
+        history = histories.get(ticker)
+        if history is None:
+            history = fetch_ticker_history(config, ticker)
     except (ValueError, psycopg2.Error) as exc:
         st.error(f"No pude cargar el histórico de {ticker}. Detalle: {exc}")
         return
@@ -144,6 +234,8 @@ def main() -> None:
         st.warning(f"No hay históricos disponibles para {ticker}.")
         return
 
+    st.markdown("---")
+    st.subheader(f"Detalle de {ticker}")
     latest_price = history.iloc[-1]
     current_z_score = latest_price["z_score"]
     if pd.isna(current_z_score):

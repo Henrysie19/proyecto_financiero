@@ -6,7 +6,7 @@ Proyecto independiente del motor de alertas de e-commerce. Construye un pipeline
 
 ## Estado
 
-**Fase 2 — Dashboard con análisis interpretativo; falta revisión visual en navegador**
+**Fase 2 — Dashboard con análisis interpretativo; faltan revisión visual y capturas**
 
 - [x] Crear estructura de extracción, transformación, carga y orquestación.
 - [x] Usar la API `yfinance` con opciones explícitas y validar los datos descargados.
@@ -20,7 +20,7 @@ Proyecto independiente del motor de alertas de e-commerce. Construye un pipeline
 - [x] Repetir el pipeline y confirmar que la carga idempotente no duplica registros.
 - [x] Instalar Streamlit y probar el dashboard contra la base real con `AppTest`.
 - [x] Añadir análisis interpretativo debajo de los gráficos para sobreventa, sobrecompra, neutral e histórico insuficiente.
-- [ ] Abrir el dashboard en navegador y revisar la experiencia visual.
+- [ ] Revisar la experiencia visual del dashboard y agregar capturas a este README.
 
 ## Diseño y señales
 
@@ -31,6 +31,20 @@ Proyecto independiente del motor de alertas de e-commerce. Construye un pipeline
 - Antes de disponer de ventana completa, o si la desviación es cero, la etiqueta es `insufficient_history`.
 - La carga hace `UPSERT` por ticker/fecha y guarda precios y señales en la misma transacción.
 - PostgreSQL solo escucha en `127.0.0.1`; no se publica el puerto en todas las interfaces.
+
+## Capturas de Streamlit
+
+### Vista general comparativa
+
+![Gráfico comparativo del rendimiento de los tickers](docs/image/comparativo_mercado.png)
+
+### Tabla comparativa de activos
+
+![Tabla con las fechas, cierres y señales recientes de los activos](docs/image/comparativo_2.png)
+
+### Detalle individual: medias móviles y Z-Score
+
+![Gráficos de precio, media móvil y Z-Score de un ticker](docs/image/comparativo_individual.png)
 
 ## Estructura
 
@@ -64,13 +78,20 @@ Abre una terminal de VS Code en la carpeta `proyecto_financiero` o entra a ella 
 Set-Location .\proyecto_financiero
 ```
 
-1. Instala las dependencias:
+1. Crea el entorno virtual del proyecto e instala sus dependencias:
 
 ```powershell
-py -m pip install -r requirements.txt
+uv venv --python 3.14 .venv
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 ```
 
-2. Asegúrate de que exista `.env`. Ya fue creado localmente para este proyecto. Si falta, créalo desde la plantilla:
+2. Activa el entorno virtual en PowerShell:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+3. Asegúrate de que exista `.env`. Ya fue creado localmente para este proyecto. Si falta, créalo desde la plantilla:
 
 ```powershell
 Copy-Item .env.example .env
@@ -78,7 +99,7 @@ Copy-Item .env.example .env
 
 Si lo creas de nuevo, asigna localmente un valor para `POSTGRES_PASSWORD` y utiliza el mismo en DBeaver. No uses credenciales reales reutilizadas ni compartas el archivo; `.env` está excluido por Git.
 
-3. Inicia Docker Desktop y PostgreSQL:
+4. Inicia Docker Desktop y PostgreSQL:
 
 ```powershell
 docker compose up -d
@@ -87,21 +108,23 @@ docker compose ps
 
 Espera a que `postgres` aparezca como `healthy`.
 
-4. Para descargar y guardar datos (repítelo cuando quieras actualizar el histórico):
+5. Para descargar y guardar datos (repítelo cuando quieras actualizar el histórico):
 
 ```powershell
-py -m src.main --tickers SPY --period 6mo --window 20 --threshold 2
+python -m src.main --tickers SPY AAPL MSFT NVDA GOOGL AMZN QQQ --period 6mo --window 20 --threshold 2
 ```
 
-5. Inicia el dashboard:
+6. Inicia el dashboard:
 
 ```powershell
-py -m streamlit run app.py
+streamlit run app.py
 ```
 
-Abre `http://localhost:8501`. El dashboard solo lee la base; no descarga ni modifica datos.
+Abre `http://localhost:8501`. La vista general compara todos los tickers guardados y permite
+filtrar cuáles aparecen en el panel lateral. Para incorporar o actualizar un ticker, inclúyelo
+en el comando del pipeline; el dashboard solo lee la base y no descarga datos automáticamente.
 
-6. Para detener PostgreSQL sin borrar los datos:
+7. Para detener PostgreSQL sin borrar los datos:
 
 ```powershell
 docker compose down
@@ -122,19 +145,19 @@ La aplicación y Compose leen el `.env` de esta carpeta, no el del proyecto de e
 Ejecutar pruebas offline (no consulta Yahoo Finance ni PostgreSQL):
 
 ```powershell
-py -m unittest discover -s tests -v
+python -m unittest discover -s tests -v
 ```
 
 Ejecutar el pipeline:
 
 ```powershell
-py -m src.main --tickers SPY AAPL --period 6mo --window 20 --threshold 2
+python -m src.main --tickers SPY AAPL MSFT NVDA GOOGL AMZN QQQ --period 6mo --window 20 --threshold 2
 ```
 
 Iniciar el dashboard (primero confirma que PostgreSQL esté arriba con `docker compose ps`):
 
 ```powershell
-py -m streamlit run app.py
+streamlit run app.py
 ```
 
 Streamlit abrirá el dashboard en el navegador, normalmente en `http://localhost:8501`. El selector muestra tickers guardados; el umbral modifica la clasificación visual de la señal y las líneas de referencia del Z-Score.
